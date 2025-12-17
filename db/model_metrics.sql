@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS model_metrics
+(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+    mae REAL,
+    r2_score REAL,
+    model_type TEXT
+)
