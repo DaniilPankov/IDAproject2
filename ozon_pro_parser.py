@@ -4,19 +4,13 @@ import pandas as pd
 import random
 from playwright.async_api import async_playwright
 
-# --- НАСТРОЙКИ ---
 MAX_ITEMS = 500
-MIN_PRICE_THRESHOLD = 40000  # Минимальный порог цены для парсинга
 STOP_WORDS = ["чехол", "пленка", "стекло", "накладка", "держатель", "кабель", "зарядное", "сумка", "рюкзак",
               "блок питания"]
 CLEAN_NAME_REGEX = re.compile(r'(\d+[\s]*баллов.*)|(рассрочка.*)|(осталось.*)|(распродажа.*)|(товар уценен.*)',
                               re.IGNORECASE)
 
-OZON_SEARCH_URL = "https://www.ozon.ru/category/noutbuki-15692/?currency_price=60000.000%3B1186143.000&deny_category_prediction=true&from_global=true&text=%D0%9D%D0%BE%D1%83%D1%82%D0%B1%D1%83%D0%BA"
-
 async def open_ozon_with_url(page):
-    """Открывает браузер и переходит по готовому URL Ozon."""
-    print(f"[AUTO] Перехожу по URL с параметрами поиска...")
     try:
         await page.goto(OZON_SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
         print("[AUTO] Страница загружена.")
@@ -47,7 +41,6 @@ async def open_ozon_with_url(page):
         return page
     except Exception as e:
         print(f"[ERROR] Не удалось загрузить страницу: {e}")
-        # Можно попробовать перезагрузить
         await page.reload(wait_until='domcontentloaded')
         return page
 
@@ -55,7 +48,7 @@ async def open_ozon_with_url(page):
 async def scroll_page_smart(page):
     print("   [⬇] Подгрузка товаров... ", end="", flush=True)
     try:
-        for i in range(8):  # Увеличим количество прокруток
+        for i in range(8):
             # Прокручиваем на разную высоту для естественности
             scroll_height = random.randint(800, 1500)
             await page.mouse.wheel(0, scroll_height)
@@ -84,7 +77,6 @@ def extract_specs(name):
         "gpu_type": "Integrated/Unknown"
     }
 
-    # 1. ПОИСК RAM (ОЗУ)
     ram_match = re.search(r'(\d+)\s*(гб|gb|g|г|ram)', name_lower)
     if ram_match:
         try:
@@ -94,7 +86,6 @@ def extract_specs(name):
         except:
             pass
 
-    # 2. ПОИСК SSD (Накопитель)
     ssd_match = re.search(r'(\d+)\s*(ssd|ссд)', name_lower)
     tb_match = re.search(r'(\d+)\s*(тб|tb)', name_lower)
 
@@ -118,7 +109,6 @@ def extract_specs(name):
                 specs["ssd_gb"] = v_int
                 break
 
-    # 3. ПРОЦЕССОР (CPU)
     if "intel" in name_lower:
         specs["cpu_brand"] = "Intel"
         if "i3" in name_lower:
@@ -152,7 +142,6 @@ def extract_specs(name):
         elif "m3" in name_lower:
             specs["cpu_series"] = "M3"
 
-    # 4. ВИДЕОКАРТА (GPU)
     if "rtx" in name_lower:
         specs["gpu_type"] = "NVIDIA RTX"
         gpu_model = re.search(r'rtx\s*(\d{4})', name_lower)
@@ -210,26 +199,21 @@ async def run_parsing():
             )
             page = await context.new_page()
 
-            # Шаг 1: Открываем Ozon по готовому URL
             await open_ozon_with_url(page)
 
-            # Проверяем, что мы на нужной странице (можно проверить по заголовку или URL)
             print(f"[INFO] Текущий URL: {page.url}")
 
-            # Извлекаем базовый URL без номера страницы для навигации
             base_url = re.sub(r"[?&]page=\d+", "", page.url)
             separator = "&" if "?" in base_url else "?"
 
             seen_ids = set()
             page_num = 1
-            consecutive_empty_pages = 0  # Счетчик пустых страниц подряд
+            consecutive_empty_pages = 0
 
-            # Основной цикл парсинга по страницам
             while len(all_products) < MAX_ITEMS and consecutive_empty_pages < 3:
                 try:
-                    # Формируем URL для конкретной страницы
                     if page_num == 1:
-                        target_url = page.url  # Для первой страницы используем текущий URL
+                        target_url = page.url
                     else:
                         target_url = f"{base_url}{separator}page={page_num}"
 
@@ -238,19 +222,15 @@ async def run_parsing():
                     if page_num > 1:
                         await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
 
-                    # Прокручиваем для подгрузки всех товаров
                     await scroll_page_smart(page)
 
-                    # Даем странице время на реакцию после прокрутки
                     await asyncio.sleep(random.uniform(1, 2))
 
-                    # Ищем все ссылки на товары
                     links = await page.locator("a[href*='/product/']").all()
                     print(f"   [INFO] На странице найдено {len(links)} товарных ссылок.")
 
                     items_on_page = 0
 
-                    # Обрабатываем каждую найденную ссылку
                     for link in links:
                         if len(all_products) >= MAX_ITEMS:
                             break
@@ -259,14 +239,12 @@ async def run_parsing():
                             if not href:
                                 continue
 
-                            # Извлекаем ID товара из ссылки
                             id_match = re.search(r'-(\d+)/', href)
                             prod_id = id_match.group(1) if id_match else href
 
                             if prod_id in seen_ids:
-                                continue  # Пропускаем уже обработанные товары
+                                continue
 
-                            # Находим контейнер карточки
                             card = await find_perfect_card_container(link)
                             if not card:
                                 continue
@@ -274,7 +252,6 @@ async def run_parsing():
                             card_text = await card.inner_text()
                             card_html = await card.inner_html()
 
-                            # Извлекаем название
                             raw_name = await link.inner_text()
                             if len(raw_name) < 5:
                                 lines = card_text.split('\n')
@@ -287,19 +264,17 @@ async def run_parsing():
                             if len(name) < 10 or any(w in name.lower() for w in STOP_WORDS):
                                 continue
 
-                            # Извлекаем цену
                             price_candidates = re.findall(r'(\d[\d\s]*?)₽', card_text)
                             valid_prices = []
                             for p_str in price_candidates:
                                 clean_num = int(re.sub(r'\s+', '', p_str))
-                                if clean_num > MIN_PRICE_THRESHOLD:
+                                if clean_num > 40000:
                                     valid_prices.append(clean_num)
 
                             if not valid_prices:
                                 continue
                             final_price = min(valid_prices)  # Берем минимальную цену (со скидкой)
 
-                            # Извлекаем рейтинг
                             rating = None
                             rating_match = re.search(r'>\s*([1-5][.,]\d)\s*<', card_html)
                             if not rating_match:
@@ -310,7 +285,6 @@ async def run_parsing():
                                 except:
                                     pass
 
-                            # Извлекаем количество отзывов
                             reviews = 0
                             reviews_match = re.search(r'(\d+)\s+отзыв', card_text)
                             if reviews_match:
@@ -319,14 +293,11 @@ async def run_parsing():
                                 except:
                                     pass
 
-                            # Извлекаем характеристики
                             specs = extract_specs(name)
 
-                            # Выводим информацию о найденном товаре
                             print(
                                 f"   [+] {final_price}₽ | {specs['cpu_brand']} {specs['ram_gb']}GB/{specs['ssd_gb']}GB | {specs['gpu_type']} | {name[:50]}...")
 
-                            # Формируем данные для сохранения
                             item_data = {
                                 "name": name,
                                 "price": final_price,
@@ -345,22 +316,18 @@ async def run_parsing():
                             items_on_page += 1
 
                         except Exception as e:
-                            # Пропускаем ошибки в отдельных товарах и продолжаем
                             continue
 
                     print(f"   ---> На странице обработано: {items_on_page} товаров")
 
-                    # Логика остановки: если несколько страниц подряд пустые
                     if items_on_page == 0:
                         consecutive_empty_pages += 1
                         print(f"   [INFO] Пустая страница. Счетчик: {consecutive_empty_pages}/3")
                     else:
-                        consecutive_empty_pages = 0  # Сброс счетчика, если нашли товары
+                        consecutive_empty_pages = 0
 
-                    # Переход к следующей странице
                     page_num += 1
 
-                    # Случайная пауза между страницами (чтобы не быть похожим на бота)
                     if len(all_products) < MAX_ITEMS:
                         delay = random.uniform(2, 5)
                         print(f"   [INFO] Пауза {delay:.1f} сек. перед следующей страницей...")
@@ -375,17 +342,15 @@ async def run_parsing():
         except Exception as e:
             print(f"[ERROR] Критическая ошибка: {e}")
         finally:
-            # Закрываем браузер
             try:
                 await browser.close()
             except:
                 pass
 
-            # Сохраняем результаты
             print("=" * 50)
             if all_products:
                 df = pd.DataFrame(all_products)
-                filename = f"ozon_laptops_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.csv"
+                filename = "laptops_full_specs.csv"
                 df.to_csv(filename, index=False, encoding="utf-8-sig")
                 print(f"✅ Данные сохранены в файл: '{filename}'")
                 print(f"📊 Всего собрано товаров: {len(df)}")
@@ -397,21 +362,12 @@ async def run_parsing():
             else:
                 print("❌ Не удалось собрать данные.")
 
+OZON_SEARCH_URL = "https://www.ozon.ru/category/noutbuki-15692/?currency_price=60000.000%3B1186143.000&deny_category_prediction=true&from_global=true&text=%D0%9D%D0%BE%D1%83%D1%82%D0%B1%D1%83%D0%BA"
 
 if __name__ == "__main__":
-    # Настройка для Windows
     import os
 
     if os.name == 'nt':
         asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-    print("=" * 60)
-    print("ПАРСЕР OZON: НОУТБУКИ ОТ 60 000₽")
-    print("=" * 60)
-    print("[ПРИМЕЧАНИЕ] Браузер откроется в новом окне.")
-    print("            Не закрывайте его до завершения работы.")
-    print("            Если появится CAPTCHA, решите её вручную.")
-    print("=" * 60)
-
-    # Запуск основного процесса парсинга
     asyncio.run(run_parsing())
